@@ -1,3 +1,15 @@
+> [!IMPORTANT]
+> **This is a modified, unofficial version of Xenia Canary, made for the Remora launcher.**
+> The Xenia and Xenia Canary projects did not make it, do not endorse it and do not support it.
+> The official project is [xenia-canary/xenia-canary](https://github.com/xenia-canary/xenia-canary);
+> please do not report problems of this build there.
+>
+> Based on commit [`79aee12`](https://github.com/xenia-canary/xenia-canary/tree/79aee12b4ec2a41a67ab6da095f8b42dd66ccebe).
+> One change: the `controller_device_paths` setting ties each player slot to one physical controller
+> (`src/xenia/hid/sdl/sdl_input_driver.cc`). `remora/package.py` builds the distributed archive.
+>
+> The original README follows.
+
 <p align="center">
     <a href="https://github.com/xenia-canary/xenia-canary/tree/canary_experimental/assets/icon">
         <img height="256px" src="https://raw.githubusercontent.com/xenia-canary/xenia/master/assets/icon/256.png" />
