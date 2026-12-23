@@ -64,7 +64,9 @@ DEFINE_string(
     "\"0:\\\\?\\HID#VID_045E&PID_028E&IG_01#...\". Read it with the RAWINPUT "
     "joystick driver on (SDL_JOYSTICK_RAWINPUT=1), which reports the HID path; "
     "the XInput driver only reports XInput#n. A pinned slot is kept for its "
-    "controller: no other controller takes it. Twin controllers of the same "
+    "controller until that slot loses the controller it had: the next "
+    "controller plugged in then takes it, so a pad moved to another port or a "
+    "spare gets its player back. Twin controllers of the same "
     "model are told apart by their path. Empty, the default, seats controllers "
     "at SDL's player index, else at the first free slot.",
     "HID");
@@ -570,6 +572,21 @@ void SDLInputDriver::OnControllerDeviceAdded(const SDL_Event& event) {
     }
   }
   if (user_id < 0) {
+    // A pinned slot that lost its controller goes to the next one plugged in:
+    // the same pad on another port, or a spare.
+    for (size_t i = 0; i < controllers_.size(); i++) {
+      if (pin_released_.at(i) && !controllers_.at(i).sdl) {
+        user_id = static_cast<int>(i);
+        SDL_SetGamepadPlayerIndex(controller, user_id);
+        XELOGI(
+            "SDL OnControllerDeviceAdded: slot {} lost its pinned controller; "
+            "this one takes it.",
+            user_id);
+        break;
+      }
+    }
+  }
+  if (user_id < 0) {
     // Check if the controller has a player index LED.
     user_id = SDL_GetGamepadPlayerIndex(controller);
     // Is that id already taken, or kept for a pinned controller?
@@ -614,6 +631,7 @@ void SDLInputDriver::OnControllerDeviceRemoved(const SDL_Event& event) {
     SDL_CloseGamepad(controllers_.at(*idx).sdl);
     controllers_.at(*idx) = {};
     keystroke_states_.at(*idx) = {};
+    pin_released_.at(*idx) = IsSlotPinned(*idx);
     XELOGI("SDL OnControllerDeviceRemoved: Removed at player index {}.", *idx);
   } else {
     // Can happen in case all slots where full previously.

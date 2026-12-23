@@ -101,6 +101,8 @@ class SDLInputDriver final : public InputDriver {
   std::atomic<bool> sdl_pumpevents_queued_;
   std::array<ControllerState, HID_SDL_USER_COUNT> controllers_;
   std::array<KeystrokeState, HID_SDL_USER_COUNT> keystroke_states_;
+  // The pinned slots that had a controller and lost it: open to the next one.
+  std::array<bool, HID_SDL_USER_COUNT> pin_released_ = {};
 };
 
 }  // namespace sdl
