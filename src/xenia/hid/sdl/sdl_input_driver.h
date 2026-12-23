@@ -87,6 +87,10 @@ class SDLInputDriver final : public InputDriver {
   void QueueControllerUpdate();
   // The kind controller_subtypes asks for in this slot, if it asks for one.
   static std::optional<uint8_t> ForcedSubtypeForSlot(size_t user_index);
+  // The slot controller_device_paths pins this device path to, if any.
+  static std::optional<size_t> PinnedSlotForPath(const char* device_path);
+  // True when controller_device_paths reserves this slot for a device.
+  static bool IsSlotPinned(size_t user_index);
   static bool IsGuitarSubtype(uint8_t sub_type);
   // True when guitar_whammy_on_stick routes this slot's trigger to the stick.
   bool WhammyOnStick(size_t user_index) const;

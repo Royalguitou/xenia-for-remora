@@ -15,6 +15,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #if XE_PLATFORM_WIN32
@@ -55,6 +56,17 @@ DEFINE_string(
     "titles read the whammy, and that axis's own input (a tilt sensor on some "
     "guitars) is dropped. Only for a slot reported as a guitar. Empty, the "
     "default, changes nothing.",
+    "HID");
+DEFINE_string(
+    controller_device_paths, "",
+    "Pins a player slot to one physical controller: a comma separated list of "
+    "slot:path, where path is the device path SDL reports for it, e.g. "
+    "\"0:\\\\?\\HID#VID_045E&PID_028E&IG_01#...\". Read it with the RAWINPUT "
+    "joystick driver on (SDL_JOYSTICK_RAWINPUT=1), which reports the HID path; "
+    "the XInput driver only reports XInput#n. A pinned slot is kept for its "
+    "controller: no other controller takes it. Twin controllers of the same "
+    "model are told apart by their path. Empty, the default, seats controllers "
+    "at SDL's player index, else at the first free slot.",
     "HID");
 
 namespace xe {
@@ -523,6 +535,8 @@ void SDLInputDriver::OnControllerDeviceAdded(const SDL_Event& event) {
 
   SDL_GUIDToString(SDL_GetJoystickGUID(SDL_GetGamepadJoystick(controller)),
                    guid_str, sizeof(guid_str));
+  // The path controller_device_paths matches on; null when SDL has none.
+  const char* device_path = SDL_GetGamepadPath(controller);
 
   XELOGI(
       "SDL OnControllerDeviceAdded: \"{}\", "
@@ -530,24 +544,45 @@ void SDLInputDriver::OnControllerDeviceAdded(const SDL_Event& event) {
       "GameControllerType({}), "
       "VendorID(0x{:04X}), "
       "ProductID(0x{:04X}), "
-      "GUID({})",
+      "GUID({}), "
+      "Path(\"{}\")",
       SDL_GetGamepadName(controller),
       static_cast<uint32_t>(
           SDL_GetJoystickType(SDL_GetGamepadJoystick(controller))),
       static_cast<uint32_t>(SDL_GetGamepadType(controller)),
       SDL_GetGamepadVendor(controller), SDL_GetGamepadProduct(controller),
-      guid_str);
-  // Check if the controller has a player index LED.
-  int user_id = SDL_GetGamepadPlayerIndex(controller);
-  // Is that id already taken?
-  if (user_id < 0 || user_id >= controllers_.size() ||
-      controllers_.at(user_id).sdl) {
-    user_id = -1;
+      guid_str, device_path ? device_path : "");
+  int user_id = -1;
+  // A slot pinned to this controller's path by controller_device_paths wins.
+  if (const auto pinned = PinnedSlotForPath(device_path)) {
+    if (*pinned < controllers_.size() && !controllers_.at(*pinned).sdl) {
+      user_id = static_cast<int>(*pinned);
+      SDL_SetGamepadPlayerIndex(controller, user_id);
+      XELOGI(
+          "SDL OnControllerDeviceAdded: path \"{}\" is pinned to slot {} by "
+          "controller_device_paths.",
+          device_path, user_id);
+    } else {
+      XELOGW(
+          "SDL OnControllerDeviceAdded: path \"{}\" is pinned to slot {}, "
+          "which is out of range or taken; seating it like an unpinned one.",
+          device_path, *pinned);
+    }
   }
-  // No player index or already taken, just take the first free slot.
+  if (user_id < 0) {
+    // Check if the controller has a player index LED.
+    user_id = SDL_GetGamepadPlayerIndex(controller);
+    // Is that id already taken, or kept for a pinned controller?
+    if (user_id < 0 || user_id >= controllers_.size() ||
+        controllers_.at(user_id).sdl || IsSlotPinned(user_id)) {
+      user_id = -1;
+    }
+  }
+  // No player index or already taken, just take the first free slot that no
+  // pinned controller keeps.
   if (user_id < 0) {
     for (size_t i = 0; i < controllers_.size(); i++) {
-      if (!controllers_.at(i).sdl) {
+      if (!controllers_.at(i).sdl && !IsSlotPinned(i)) {
         user_id = static_cast<int>(i);
         SDL_SetGamepadPlayerIndex(controller, user_id);
         break;
@@ -794,6 +829,66 @@ std::optional<uint8_t> SDLInputDriver::ForcedSubtypeForSlot(size_t user_index) {
     return it->second;
   }
   return std::nullopt;
+}
+
+namespace {
+// The slot:path entries of controller_device_paths, in order. A path keeps
+// every character after the first colon, so a path holding a colon survives.
+std::vector<std::pair<size_t, std::string_view>> PinnedEntries() {
+  std::vector<std::pair<size_t, std::string_view>> entries;
+  for (const auto& entry :
+       xe::utf8::split(cvars::controller_device_paths, ",")) {
+    const size_t colon = entry.find(':');
+    if (colon == std::string_view::npos) {
+      continue;
+    }
+    const auto trim = [](std::string_view value) {
+      const size_t first = value.find_first_not_of(" \t");
+      if (first == std::string_view::npos) {
+        return std::string_view();
+      }
+      return value.substr(first, value.find_last_not_of(" \t") - first + 1);
+    };
+    const auto slot = trim(entry.substr(0, colon));
+    const auto path = trim(entry.substr(colon + 1));
+    size_t slot_index = 0;
+    const auto parsed =
+        std::from_chars(slot.data(), slot.data() + slot.size(), slot_index);
+    if (path.empty() || parsed.ec != std::errc() ||
+        parsed.ptr != slot.data() + slot.size()) {
+      XELOGW("SDL controller_device_paths: '{}' is not slot:path.", entry);
+      continue;
+    }
+    entries.emplace_back(slot_index, path);
+  }
+  return entries;
+}
+}  // namespace
+
+std::optional<size_t> SDLInputDriver::PinnedSlotForPath(
+    const char* device_path) {
+  if (cvars::controller_device_paths.empty() || !device_path ||
+      !*device_path) {
+    return std::nullopt;
+  }
+  for (const auto& [slot, path] : PinnedEntries()) {
+    if (xe::utf8::equal_case(path, device_path)) {
+      return slot;
+    }
+  }
+  return std::nullopt;
+}
+
+bool SDLInputDriver::IsSlotPinned(size_t user_index) {
+  if (cvars::controller_device_paths.empty()) {
+    return false;
+  }
+  for (const auto& [slot, path] : PinnedEntries()) {
+    if (slot == user_index) {
+      return true;
+    }
+  }
+  return false;
 }
 
 void SDLInputDriver::UpdateXCapabilities(ControllerState& state,
